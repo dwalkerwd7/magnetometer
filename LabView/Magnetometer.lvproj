@@ -12,10 +12,14 @@
 		<Property Name="server.vi.callsEnabled" Type="Bool">true</Property>
 		<Property Name="server.vi.propertiesEnabled" Type="Bool">true</Property>
 		<Property Name="specify.custom.address" Type="Bool">false</Property>
-		<Item Name="Control 2.ctl" Type="VI" URL="../Control 2.ctl"/>
-		<Item Name="Control 3.ctl" Type="VI" URL="../Control 3.ctl"/>
-		<Item Name="Logger.vi" Type="VI" URL="../Logger.vi"/>
-		<Item Name="State Enum.ctl" Type="VI" URL="../State Enum.ctl"/>
+		<Item Name="Sub VIs" Type="Folder">
+			<Item Name="Window Statistics.vi" Type="VI" URL="../Window Statistics.vi"/>
+		</Item>
+		<Item Name="Typedefs" Type="Folder">
+			<Item Name="Consumer State--enum.ctl" Type="VI" URL="../Consumer State--enum.ctl"/>
+			<Item Name="Queue Message--cluster.ctl" Type="VI" URL="../Queue Message--cluster.ctl"/>
+		</Item>
+		<Item Name="Real Time Display.vi" Type="VI" URL="../Real Time Display.vi"/>
 		<Item Name="Dependencies" Type="Dependencies"/>
 		<Item Name="Build Specifications" Type="Build"/>
 	</Item>
