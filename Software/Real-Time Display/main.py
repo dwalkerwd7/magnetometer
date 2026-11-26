@@ -14,24 +14,38 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtWidgets
 
-SAMPLE_RATE_HZ = 1000    # producer rate
-HISTORY_SAMPLES = 2000   # points visible on the chart (2 s at 1 kHz)
-UI_INTERVAL_MS = 33      # redraw period (~30 fps)
+DEFAULT_SAMPLE_RATE_HZ = 1000
+MIN_SAMPLE_RATE_HZ = 1000
+MAX_SAMPLE_RATE_HZ = 5000
+WINDOW_S = 5.0  # seconds visible on the chart, whatever the sample rate
+UI_INTERVAL_MS = 16  # redraw period (~60 fps)
 
 data_q: "queue.Queue[float]" = queue.Queue()
 stop_event = threading.Event()
+# Written by the UI thread, read by the producer. A plain float is safe to share under the GIL.
+sample_rate_hz: float = DEFAULT_SAMPLE_RATE_HZ
 
 
 def producer() -> None:
-    """Stand-in for the sensor read loop. Paces itself on absolute time to avoid drift."""
-    period = 1.0 / SAMPLE_RATE_HZ
+    """Stand-in for the sensor read loop. Paces itself on absolute time to avoid drift.
+
+    When the sample rate changes, the timing restarts from now, and the signal time carries on from
+    where it was, so the sine keeps its phase.
+    """
+    rate = sample_rate_hz
     t0 = time.perf_counter()
+    t_start = 0.0  # signal time at t0
     n = 0
     while not stop_event.is_set():
-        t = n * period
+        if sample_rate_hz != rate:
+            t_start += n / rate
+            rate = sample_rate_hz
+            t0 = time.perf_counter()
+            n = 0
+        t = t_start + n / rate
         data_q.put(np.sin(2 * np.pi * 1.0 * t))
         n += 1
-        delay = t0 + n * period - time.perf_counter()
+        delay = t0 + n / rate - time.perf_counter()
         if delay > 0:
             time.sleep(delay)
 
@@ -46,7 +60,11 @@ class Window(QtWidgets.QWidget):
         self.plot.setLabel("bottom", "Time", units="s")
         self.plot.setLabel("left", "Amplitude")
         self.plot.setYRange(-1.2, 1.2)
+        self.plot.setXRange(-WINDOW_S, 0, padding=0)
         self.curve = self.plot.plot(pen=pg.mkPen("y", width=1.5))
+        # Up to 25,000 points at 5 kHz: let pyqtgraph thin them to what the screen can show.
+        self.curve.setDownsampling(auto=True, method="peak")
+        self.curve.setClipToView(True)
 
         self.stats = QtWidgets.QLabel()
         self.stats.setStyleSheet("font-family: Consolas; font-size: 11pt;")
@@ -55,21 +73,43 @@ class Window(QtWidgets.QWidget):
         self.pause_btn.setCheckable(True)
         self.pause_btn.toggled.connect(self.on_pause)
 
+        self.rate_spin = QtWidgets.QSpinBox()
+        self.rate_spin.setRange(MIN_SAMPLE_RATE_HZ, MAX_SAMPLE_RATE_HZ)
+        self.rate_spin.setValue(DEFAULT_SAMPLE_RATE_HZ)
+        self.rate_spin.setSuffix(" Hz")
+        # Apply typed values on Enter, not per keystroke.
+        self.rate_spin.setKeyboardTracking(False)
+        self.rate_spin.valueChanged.connect(self.on_rate_changed)
+
         bottom = QtWidgets.QHBoxLayout()
         bottom.addWidget(self.stats, stretch=1)
+        bottom.addWidget(QtWidgets.QLabel("Sample rate"))
+        bottom.addWidget(self.rate_spin)
         bottom.addWidget(self.pause_btn)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.addWidget(self.plot)
         layout.addLayout(bottom)
 
-        self.buf = np.zeros(HISTORY_SAMPLES)
-        self.t_axis = (np.arange(HISTORY_SAMPLES) - HISTORY_SAMPLES) / SAMPLE_RATE_HZ
+        self.reset_history(DEFAULT_SAMPLE_RATE_HZ)
         self.paused = False
 
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.update_ui)
         self.timer.start(UI_INTERVAL_MS)
+
+    def reset_history(self, rate_hz: float) -> None:
+        """Size the buffer to hold WINDOW_S seconds at rate_hz, and clear it."""
+        n = max(1, round(WINDOW_S * rate_hz))
+        self.buf = np.zeros(n)
+        self.t_axis = (np.arange(n) - n) / rate_hz
+
+    def on_rate_changed(self, rate_hz: int) -> None:
+        global sample_rate_hz
+        sample_rate_hz = float(rate_hz)
+        # Clear the history: samples taken at the old rate would sit on the wrong time axis.
+        self.reset_history(rate_hz)
+        self.curve.setData(self.t_axis, self.buf)
 
     def on_pause(self, checked: bool) -> None:
         self.paused = checked
@@ -86,9 +126,9 @@ class Window(QtWidgets.QWidget):
         if not new or self.paused:
             return
 
-        new = np.asarray(new[-HISTORY_SAMPLES:])
+        new = np.asarray(new[-len(self.buf) :])
         self.buf = np.roll(self.buf, -len(new))
-        self.buf[-len(new):] = new
+        self.buf[-len(new) :] = new
         self.curve.setData(self.t_axis, self.buf)
 
         self.stats.setText(
