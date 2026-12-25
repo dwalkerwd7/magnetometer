@@ -1,7 +1,8 @@
 /* Tests the spin logic on a PC against a simulated sensor. From this folder:
- *   cc -Wall -Wextra -Werror -I../main test_spin.c ../main/spin.c -o /tmp/test_spin && /tmp/test_spin */
+ *   cc -Wall -Wextra -Werror -I../main test_spin.c ../main/spin.c -lm -o /tmp/test_spin && /tmp/test_spin */
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 
 #include "spin.h"
@@ -11,6 +12,11 @@
 static uint32_t sensor(unsigned address, int field, int offset)
 {
     return (uint32_t)(2048 + field + (address % 2 ? -offset : offset));
+}
+
+static bool near(float a, float b)
+{
+    return fabsf(a - b) < 0.01f;
 }
 
 int main(void)
@@ -45,6 +51,19 @@ int main(void)
     spin_add(&s, sensor(spin_address(&s), -30, 300), 3000);
     assert(spin_add(&s, sensor(spin_address(&s), -30, 300), 3000));
     assert(spin_take(&s, &average, &aref) && average == 2048 - 30);
+
+    /* No field reads 0, and the sign gives the direction. */
+    assert(near(field_mv(2500, 2500), 0));
+    assert(near(field_mv(2600, 2500), 100));
+    assert(near(field_mv(2400, 2500), -100));
+
+    /* An ADC that reads everything 1% high or low gives the same answers. */
+    assert(near(field_mv(2600 * 1.01f, 2500 * 1.01f), 100));
+    assert(near(field_mv(2400 * 0.99f, 2500 * 0.99f), -100));
+
+    /* With AREF missing, fall back to exactly 2.5 V. */
+    assert(aref_ok(2260) && !aref_ok(2240) && !aref_ok(2760) && !aref_ok(0));
+    assert(near(field_mv(2600, 0), 100));
 
     puts("spin tests passed");
     return 0;

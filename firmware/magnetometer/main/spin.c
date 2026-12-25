@@ -1,5 +1,7 @@
 #include "spin.h"
 
+#include <math.h>
+
 /* TMUX1104 truth table (EN high): A1 A0 = 00 -> S1, 01 -> S2, 10 -> S3, 11 -> S4.
  * Visiting them as S1, S2, S4, S3 changes only one address line per step, so the muxes can't
  * briefly land on a wrong input between two line changes. The order doesn't affect the sum. */
@@ -38,4 +40,17 @@ bool spin_take(spin_t *s, float *vsns, float *aref)
     s->aref_sum = 0;
     s->spins = 0;
     return true;
+}
+
+bool aref_ok(float aref_mv)
+{
+    return fabsf(aref_mv - AREF_MV) <= AREF_TOLERANCE_MV;
+}
+
+float field_mv(float vsns_mv, float aref_mv)
+{
+    if (!aref_ok(aref_mv)) {
+        return vsns_mv - AREF_MV;
+    }
+    return (vsns_mv - aref_mv) * AREF_MV / aref_mv;
 }

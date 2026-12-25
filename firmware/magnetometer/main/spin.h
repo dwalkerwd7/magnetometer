@@ -28,3 +28,14 @@ bool spin_add(spin_t *s, uint32_t vsns, uint32_t aref);
 /* Get the average samples over the spins completed since the last call, and start afresh.
  * Returns false, leaving the outputs alone, if there are none. */
 bool spin_take(spin_t *s, float *vsns, float *aref);
+
+/* AREF is an accurate 2.5 V and the amplifier's zero point: VSNS equals AREF when there is no field. */
+#define AREF_MV 2500.0f
+#define AREF_TOLERANCE_MV 250.0f /* further off than this means a fault, not ADC error */
+
+bool aref_ok(float aref_mv);
+
+/* The field signal in millivolts: how far VSNS is above (+) or below (-) AREF. Also corrects the
+ * ADC's scale, since we know what AREF should have read. If AREF looks wrong, assumes VSNS was
+ * measured correctly and that zero is at exactly AREF_MV. */
+float field_mv(float vsns_mv, float aref_mv);

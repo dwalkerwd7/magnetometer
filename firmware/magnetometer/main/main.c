@@ -5,12 +5,11 @@
  * SWITCH_HZ. Each time it samples VSNS, which has had the whole interval to settle, adds it to the
  * accumulator, and switches the muxes to the next address. Four samples make one field update.
  *
- * AREF, an accurate 2.5 V, is sampled alongside VSNS. The ESP32-S3 has no reference input, so we use
- * it to correct the ADC's scale instead: if AREF reads 1% high, VSNS is taken to be 1% high too.
+ * AREF, an accurate 2.5 V, is sampled alongside VSNS. It is the amplifier's zero point, so we
+ * subtract it. The ESP32-S3 has no reference input, so we also use it to correct the ADC's scale:
+ * if AREF reads 1% high, VSNS is taken to be 1% high too.
  *
- * Readings are the average VSNS in millivolts, sent using the embed-dtl protocol. */
-#include <math.h>
-
+ * Readings are the average of VSNS - AREF in millivolts, sent using the embed-dtl protocol. */
 #include "driver/gpio.h"
 #include "driver/gptimer.h"
 #include "dtl_device.h"
@@ -30,9 +29,6 @@
 #define ADC_ATTEN ADC_ATTEN_DB_12  /* measures up to about 3.1 V */
 #define VSNS_CHANNEL ADC_CHANNEL_2 /* IO3 */
 #define AREF_CHANNEL ADC_CHANNEL_4 /* IO5 */
-
-#define AREF_MV 2500.0f
-#define AREF_TOLERANCE_MV 250.0f /* further off than this means a fault, not ADC error */
 
 #define SWITCH_HZ 1000
 #define UPDATE_HZ (SWITCH_HZ / SPIN_PHASES)
@@ -89,18 +85,16 @@ static float to_millivolts(float raw)
     return low_mv + (raw - low) * (high_mv - low_mv) / (high - low);
 }
 
-/* Correct a VSNS measurement using the AREF measured with it. If AREF looks wrong, leaves VSNS
- * uncorrected and says so once. */
-static float correct_scale(float vsns_mv, float aref_mv)
+/* Say so once if AREF looks wrong, and again when it recovers. */
+static void check_aref(float aref_mv)
 {
     static bool s_was_ok = true;
-    bool ok = fabsf(aref_mv - AREF_MV) <= AREF_TOLERANCE_MV;
+    bool ok = aref_ok(aref_mv);
     if (ok != s_was_ok) {
         dtl_log("AREF on IO5 is %.0f mV: %s", (double)aref_mv,
-                ok ? "ok again" : "expected 2500, so readings are uncorrected");
+                ok ? "ok again" : "expected 2500, so assuming exactly that");
         s_was_ok = ok;
     }
-    return ok ? vsns_mv * AREF_MV / aref_mv : vsns_mv;
 }
 
 /* The embed-dtl reading. Averages every spin since the last one, so slower rates are less noisy. */
@@ -112,7 +106,9 @@ static float read_field(void)
     bool updated = spin_take(&s_spin, &vsns, &aref);
     portEXIT_CRITICAL(&s_lock);
     if (updated) {
-        millivolts = correct_scale(to_millivolts(vsns), to_millivolts(aref));
+        float aref_mv = to_millivolts(aref);
+        check_aref(aref_mv);
+        millivolts = field_mv(to_millivolts(vsns), aref_mv);
     }
     return millivolts; /* the previous value if there was no new spin */
 }
