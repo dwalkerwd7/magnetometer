@@ -11,6 +11,7 @@ the schematic.
 
 - 5 V is routed to all the chips.
 - Mux: TMUX1104DGSR ([datasheet](https://www.ti.com/lit/ds/symlink/tmux1104.pdf)).
+- Amp: AD8237ARMZ. 2V5 comes from an op-amp follower.
 - MUX_EN is on IO42 through R1 = 1k and R2 = 10k. **Unclear:** the firmware uses IO42
   as an input (the zero button) and never drives MUX_EN.
 - VSNS (amp output) goes to IO3 and AREF (2V5) to IO5.
@@ -73,8 +74,11 @@ reading × 1.667).
 
 ### Open: suggested, not decided
 
-- **Making the reference:** a divider from 2V5 followed by an op-amp buffer, since REF
-  needs a low-impedance drive. 5.1k on top and 10k to ground gives 1.656 V.
+- **Making the reference:** 2V5 follower, then a divider (5.1k on top, 10k to ground:
+  1.656 V), then a second follower. The AD8237's REF pin draws almost nothing, but
+  its gain resistor R1 returns to the same node. Without the second follower, the
+  divider's 3.4k would raise the gain and move the reference with the signal.
+  Connect R1, REF and the ESP32's AREF input to the second follower's output.
 - **Gain:** about 1.4 V divided by the largest sense voltage of either sign, offset
   included. The output then stays between about 0.25 and 3.05 V.
 - **Firmware:** `AREF_MV` in `spin.h` has to match the new reference.
@@ -82,5 +86,8 @@ reading × 1.667).
   150 mA continuous (120 mA at a chip temperature of 85 °C). With 1 V across two
   switches, a shorted DUT draws about 135 mA at 3V3 (3.7 Ω each, typical) and
   250 mA at 5 V (2 Ω each).
-- **Amp part number:** still needed, to check that it runs from 3V3 and handles the
-  2 V common mode at the chosen gain.
+- **Amp:** the AD8237 suits this. It runs from 1.8 to 5.5 V, swings to within about
+  0.05 V of the rails, and its output range doesn't depend on the common mode. For a
+  gain of 10 or more, tie BW (pin 1) to +VS so it settles faster (0.01% in 80 to
+  100 µs up to a gain of 100, 820 µs at 1000; the muxes switch every 1000 µs). Never
+  leave BW floating.
