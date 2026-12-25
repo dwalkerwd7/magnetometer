@@ -12,8 +12,8 @@ the schematic.
 - 5 V is routed to all the chips.
 - Mux: TMUX1104DGSR ([datasheet](https://www.ti.com/lit/ds/symlink/tmux1104.pdf)).
 - Amp: AD8237ARMZ. 2V5 comes from an op-amp follower.
-- MUX_EN is on IO42 through R1 = 1k and R2 = 10k. **Unclear:** the firmware uses IO42
-  as an input (the zero button) and never drives MUX_EN.
+- MUX_EN is on IO42 through R1 = 1k and R2 = 10k. IO42 drives it, so the pin
+  only ever sees its own 3.3 V.
 - VSNS (amp output) goes to IO3 and AREF (2V5) to IO5.
 - FORCE+ D is tied to 2V5 and FORCE- D to 1V5, so the common mode is 2 V.
 - The sense signal is amplified with 2V5 as the reference.
@@ -30,8 +30,6 @@ they are. The GPIOs take 3.3 V at most, even though the board is powered from 5 
 - [ ] Check where 5 V enters the ESP32. The 5V/VIN pin of a dev board is fine. If
       it goes to a 3V3 pin or a bare module, do not power the board.
 - [ ] Keep the amp output disconnected from the ESP32 until the divider is in.
-- [ ] Find out what drives MUX_EN. If it comes from 5 V through 1k with 10k to ground,
-      IO42 sees about 4.5 V, which is too high: disconnect it from IO42.
 - Avoid shorting the DUT terminals (see *Force current limit* below).
 
 **Rework**
@@ -46,13 +44,19 @@ they are. The GPIOs take 3.3 V at most, even though the board is powered from 5 
 - [ ] Any other 5 V chip output into a GPIO: the same 10k/15k divider, without the
       capacitor for fast digital signals.
 
-The select lines (A0 on IO1, A1 on IO2) need no change: the mux reads 1.49 V and up
-as a high at VDD = 5 V. EN is active-high, so it must be high for the muxes to work.
+MUX_EN and the select lines (A0 on IO1, A1 on IO2) need no change: the mux reads
+1.49 V and up as a high at VDD = 5 V. EN is active-high, so it must be high for the
+muxes to work.
 
 **Before connecting the ESP32**
 
 - [ ] With it unplugged, power the board and measure every GPIO pad, including with
       the amp output at its highest. Nothing should read above 3.3 V.
+
+**Firmware for MUX_EN:** not done yet. The firmware uses IO42 as the zero button's
+input and never drives it, so the 10k holds EN low and the muxes stay off. IO42 has
+to become an output that is set high, and the zero button has to move to another pin
+(IO39).
 
 **Firmware for the dividers:** not done yet. AREF now reads 1500 mV at IO5, but the
 firmware expects 2500 ± 250 and would treat it as a fault. `AREF_MV` in `spin.h`
