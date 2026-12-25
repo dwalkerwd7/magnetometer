@@ -1,7 +1,3 @@
-CONFIG_BLINK_LED_STRIP=y
-#
-# Please Note:
-# ESP32-S3-DevKitC v1.1 uses GPIO38 for the on-board LED
-# ESP32-S3-DevKitC v1.0 uses GPIO48 for the on-board LED
-#
-CONFIG_BLINK_GPIO=38
+# SNS LED: plain LED with a series resistor on IO41 (dev board header pin 38)
+CONFIG_BLINK_LED_GPIO=y
+CONFIG_BLINK_GPIO=41

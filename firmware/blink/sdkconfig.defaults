@@ -1,2 +1,6 @@
 CONFIG_BLINK_LED_GPIO=y
 CONFIG_BLINK_GPIO=8
+
+# embed-dtl protocol: the console UART carries the readings, at 921600 baud
+CONFIG_ESP_CONSOLE_UART_CUSTOM=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=921600
