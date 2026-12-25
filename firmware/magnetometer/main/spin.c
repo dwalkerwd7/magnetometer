@@ -10,26 +10,32 @@ unsigned spin_address(const spin_t *s)
     return ADDRESSES[s->phase];
 }
 
-bool spin_add(spin_t *s, uint32_t sample)
+bool spin_add(spin_t *s, uint32_t vsns, uint32_t aref)
 {
-    s->partial += sample;
+    s->vsns_partial += vsns;
+    s->aref_partial += aref;
     s->phase = (s->phase + 1) % SPIN_PHASES;
     if (s->phase != 0) {
         return false;
     }
-    s->sum += s->partial;
+    s->vsns_sum += s->vsns_partial;
+    s->aref_sum += s->aref_partial;
     s->spins++;
-    s->partial = 0;
+    s->vsns_partial = 0;
+    s->aref_partial = 0;
     return true;
 }
 
-bool spin_take(spin_t *s, float *average)
+bool spin_take(spin_t *s, float *vsns, float *aref)
 {
     if (s->spins == 0) {
         return false;
     }
-    *average = (float)s->sum / (float)(s->spins * SPIN_PHASES);
-    s->sum = 0;
+    float samples = (float)(s->spins * SPIN_PHASES);
+    *vsns = (float)s->vsns_sum / samples;
+    *aref = (float)s->aref_sum / samples;
+    s->vsns_sum = 0;
+    s->aref_sum = 0;
     s->spins = 0;
     return true;
 }
