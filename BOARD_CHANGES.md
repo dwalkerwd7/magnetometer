@@ -53,10 +53,9 @@ muxes to work.
 - [ ] With it unplugged, power the board and measure every GPIO pad, including with
       the amp output at its highest. Nothing should read above 3.3 V.
 
-**Firmware for MUX_EN:** not done yet. The firmware uses IO42 as the zero button's
-input and never drives it, so the 10k holds EN low and the muxes stay off. IO42 has
-to become an output that is set high, and the zero button has to move to another pin
-(IO39).
+**Firmware for MUX_EN:** done, not tested on the board yet. IO42 turns the muxes off
+while the address changes and on again 1 µs after, and each sample is taken almost
+1 ms later. The zero button is now on IO39: connect it to 3.3 V, never 5 V.
 
 **Firmware for the dividers:** not done yet. AREF now reads 1500 mV at IO5, but the
 firmware expects 2500 ± 250 and would treat it as a fault. `AREF_MV` in `spin.h`

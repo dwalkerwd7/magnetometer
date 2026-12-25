@@ -5,13 +5,17 @@
  * SWITCH_HZ. Each time it samples VSNS, which has had the whole interval to settle, adds it to the
  * accumulator, and switches the muxes to the next address. Four samples make one field update.
  *
+ * MUX_EN is low while the address changes, so ringing on A0 and A1 can't connect a wrong input. The
+ * muxes then stay on for the rest of the interval, so the next sample comes almost 1 ms after the
+ * last edge on those lines.
+ *
  * AREF, an accurate 2.5 V, is sampled alongside VSNS. It is the amplifier's zero point, so we
  * subtract it. The ESP32-S3 has no reference input, so we also use it to correct the ADC's scale:
  * if AREF reads 1% high, VSNS is taken to be 1% high too.
  *
  * Readings are the average of VSNS - AREF in millivolts, sent using the embed-dtl protocol.
  *
- * Taking IO42 high makes the present field the new zero. Taking IO40 high undoes that, as does
+ * Taking IO39 high makes the present field the new zero. Taking IO40 high undoes that, as does
  * turning the power off. */
 #include "button.h"
 #include "driver/gpio.h"
@@ -21,6 +25,7 @@
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_err.h"
+#include "esp_rom_sys.h"
 #include "esp_private/adc_private.h" /* adc_oneshot_read_isr; fine while nothing else uses the ADC */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -28,9 +33,10 @@
 
 #define PIN_A0 GPIO_NUM_1
 #define PIN_A1 GPIO_NUM_2
+#define PIN_MUX_EN GPIO_NUM_42 /* high turns the muxes on; pulled low on the board */
 #define PIN_SNS_LED GPIO_NUM_41
 /* Connect these to 3.3 V to use them; never 5 V. */
-#define PIN_ZERO GPIO_NUM_42
+#define PIN_ZERO GPIO_NUM_39
 #define PIN_UNZERO GPIO_NUM_40
 
 #define ADC_UNIT ADC_UNIT_1
@@ -39,6 +45,7 @@
 #define AREF_CHANNEL ADC_CHANNEL_4 /* IO5 */
 
 #define SWITCH_HZ 1000
+#define EDGE_SETTLE_US 1 /* for MUX_EN, and then A0 and A1, to stop ringing */
 #define UPDATE_HZ (SWITCH_HZ / SPIN_PHASES)
 #define TIMER_HZ 1000000 /* the timer counts microseconds */
 
@@ -57,10 +64,15 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 /* Subtracted from every reading. Set by app_main, read by the task that sends readings. */
 static volatile float s_zero_mv;
 
+/* Off, change the address, on again. Called from the interrupt, so it must stay short. */
 static void set_muxes(unsigned address)
 {
+    gpio_set_level(PIN_MUX_EN, 0);
+    esp_rom_delay_us(EDGE_SETTLE_US);
     gpio_set_level(PIN_A0, address & 1);
     gpio_set_level(PIN_A1, (address >> 1) & 1);
+    esp_rom_delay_us(EDGE_SETTLE_US);
+    gpio_set_level(PIN_MUX_EN, 1);
 }
 
 /* Runs in an interrupt, SWITCH_HZ times a second. */
@@ -165,7 +177,7 @@ static void unzero(void)
 static void start_pins(void)
 {
     gpio_config_t outputs = {
-        .pin_bit_mask = BIT64(PIN_A0) | BIT64(PIN_A1) | BIT64(PIN_SNS_LED),
+        .pin_bit_mask = BIT64(PIN_A0) | BIT64(PIN_A1) | BIT64(PIN_MUX_EN) | BIT64(PIN_SNS_LED),
         .mode = GPIO_MODE_OUTPUT,
     };
     ESP_ERROR_CHECK(gpio_config(&outputs));
