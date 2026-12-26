@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "dtl_device.h"
 #include "esp_log.h"
 #include "led_strip.h"
 #include "sdkconfig.h"
@@ -21,7 +22,7 @@ static const char *TAG = "example";
 */
 #define BLINK_GPIO CONFIG_BLINK_GPIO
 
-static uint8_t s_led_state = 0;
+static volatile uint8_t s_led_state = 0;
 
 #ifdef CONFIG_BLINK_LED_STRIP
 
@@ -88,17 +89,25 @@ static void configure_led(void)
 #error "unsupported LED type"
 #endif
 
+/* The embed-dtl reading: 1 while the LED is on, 0 while it is off */
+static float read_led(void)
+{
+    return s_led_state;
+}
+
 void app_main(void)
 {
-
     /* Configure the peripheral according to the LED type */
     configure_led();
 
+    /* Stream the LED state to the host and answer its commands. From here on, log with dtl_log. */
+    dtl_device_config_t dtl = {.sample = read_led, .rate_hz = 100};
+    ESP_ERROR_CHECK(dtl_device_start(&dtl));
+
     while (1) {
-        ESP_LOGI(TAG, "Turning the LED %s!", s_led_state == true ? "ON" : "OFF");
-        blink_led();
         /* Toggle the LED state */
         s_led_state = !s_led_state;
+        blink_led();
         vTaskDelay(CONFIG_BLINK_PERIOD / portTICK_PERIOD_MS);
     }
 }

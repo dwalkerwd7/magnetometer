@@ -1,0 +1,2 @@
+pytest>=8
+embed-dtl @ git+https://github.com/dwalkerwd7/embed-dtl.git@v0.3.0
