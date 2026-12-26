@@ -17,11 +17,12 @@
 
 /* The link carries baud / 10 bits / 11 bytes per line readings a second. Use at most 95% of it,
  * leaving room for replies. */
-#define MAX_RATE_HZ (UART_BAUD / 10 / 11 * 95 / 100)
+#define UART_MAX_RATE_HZ (UART_BAUD / 10 / 11 * 95 / 100)
 
 static const char *TAG = "dtl_device";
 
 static float (*s_sample)(void);
+static uint32_t s_max_rate_hz;
 static gptimer_handle_t s_timer;
 static TaskHandle_t s_stream_task;
 
@@ -61,10 +62,10 @@ static void set_rate(uint32_t hz)
 
 static void command_task(void *arg)
 {
-    static dtl_protocol_t protocol = {
+    dtl_protocol_t protocol = {
         .baud = UART_BAUD,
         .min_rate_hz = 1,
-        .max_rate_hz = MAX_RATE_HZ,
+        .max_rate_hz = s_max_rate_hz,
         .set_rate = set_rate,
     };
     char c, reply[DTL_LINE_MAX];
@@ -95,8 +96,13 @@ void dtl_log(const char *format, ...)
 
 esp_err_t dtl_device_start(const dtl_device_config_t *config)
 {
-    ESP_RETURN_ON_FALSE(config && config->sample && config->rate_hz >= 1 && config->rate_hz <= MAX_RATE_HZ,
-                        ESP_ERR_INVALID_ARG, TAG, "need a sample function and a rate of 1..%d Hz", MAX_RATE_HZ);
+    ESP_RETURN_ON_FALSE(config && config->sample, ESP_ERR_INVALID_ARG, TAG, "need a sample function");
+    s_max_rate_hz = UART_MAX_RATE_HZ;
+    if (config->max_rate_hz > 0 && config->max_rate_hz < UART_MAX_RATE_HZ) {
+        s_max_rate_hz = config->max_rate_hz;
+    }
+    ESP_RETURN_ON_FALSE(config->rate_hz >= 1 && config->rate_hz <= s_max_rate_hz, ESP_ERR_INVALID_ARG, TAG,
+                        "rate must be 1..%u Hz", (unsigned)s_max_rate_hz);
     s_sample = config->sample;
 
     /* The boot console has already set this UART's pins, baud rate and 8N1 format. */

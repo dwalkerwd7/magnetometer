@@ -7,6 +7,7 @@
 typedef struct {
     float (*sample)(void); /* returns the current reading; called from a task, once per reading */
     uint32_t rate_hz;      /* starting sample rate */
+    uint32_t max_rate_hz;  /* highest rate RATE may set; 0 for as fast as the UART can carry */
 } dtl_device_config_t;
 
 /* Start streaming in the background. Call once.
