@@ -57,6 +57,16 @@ muxes to work.
 while the address changes and on again 1 µs after, and each sample is taken almost
 1 ms later. The zero button is now on IO39: connect it to 3.3 V, never 5 V.
 
+**LCD (16x2 with an I2C backpack):** SDA to IO8, SCL to IO9. Firmware done, not tested
+on the board yet.
+
+- [ ] Most backpacks pull SDA and SCL up to their own supply. If the LCD runs from 5 V,
+      put a level shifter in both lines, or remove the backpack's pull-ups and add 4.7k
+      from each line to 3V3. Check that neither line rises above 3.3 V before connecting
+      IO8 and IO9. Without a shifter, 3.3 V is slightly below the 3.5 V a PCF8574 on 5 V
+      is specified to need for a high, so the shifter is the reliable choice.
+- [ ] Calibrate again after fitting the dividers: they change the scale.
+
 **Firmware for the dividers:** not done yet. AREF now reads 1500 mV at IO5, but the
 firmware expects 2500 ± 250 and would treat it as a fault. `AREF_MV` in `spin.h`
 and the tolerance and output scale that go with it have to change (amp output =

@@ -73,6 +73,10 @@ static int handle_line(dtl_protocol_t *p, char *reply)
         p->set_rate(hz);
         return snprintf(reply, DTL_LINE_MAX, "OK RATE %u\n", (unsigned)hz);
     }
+    int n = p->command ? p->command(name, extra ? NULL : arg, reply) : 0;
+    if (n > 0) {
+        return n;
+    }
     return snprintf(reply, DTL_LINE_MAX, "ERR unknown command: %.32s\n", name);
 }
 

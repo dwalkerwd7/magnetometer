@@ -5,6 +5,7 @@
 #include <poll.h>
 #include <pty.h>
 #include <stdio.h>
+#include <string.h>
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
@@ -55,6 +56,15 @@ static void set_rate(uint32_t hz)
     s_next = now() + 1.0 / hz;
 }
 
+/* A firmware's own command: "ECHO <word>". */
+static int echo(const char *name, const char *arg, char *reply)
+{
+    if (strcmp(name, "ECHO") != 0) {
+        return 0;
+    }
+    return snprintf(reply, DTL_LINE_MAX, arg ? "OK ECHO %.32s\n" : "ERR usage: ECHO <word>\n", arg);
+}
+
 int main(void)
 {
     int master, slave;
@@ -72,7 +82,8 @@ int main(void)
     fflush(stdout);
 
     dtl_protocol_t protocol = {
-        .baud = 921600, .min_rate_hz = 1, .max_rate_hz = 7959, .set_rate = set_rate};
+        .baud = 921600, .min_rate_hz = 1, .max_rate_hz = 7959, .set_rate = set_rate,
+        .command = echo};
     char in[256], out[DTL_LINE_MAX];
     uint32_t seq = 0;
     double start = now();

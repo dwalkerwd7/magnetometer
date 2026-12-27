@@ -16,7 +16,15 @@
  * Readings are the average of VSNS - AREF in millivolts, sent using the embed-dtl protocol.
  *
  * Taking IO39 high makes the present field the new zero. Taking IO40 high undoes that, as does
- * turning the power off. */
+ * turning the power off.
+ *
+ * A 16x2 LCD on IO8 and IO9 shows the field in millitesla. That needs a calibration, once:
+ *   1. With no magnet near, zero the readings with IO39.
+ *   2. Put the sensor in a known field and send "CAL <mT>", such as "CAL 50".
+ * The result is kept when the power is off. Until then, the LCD shows millivolts. */
+#include <stdio.h>
+#include <string.h>
+
 #include "button.h"
 #include "driver/gpio.h"
 #include "driver/gptimer.h"
@@ -29,6 +37,10 @@
 #include "esp_private/adc_private.h" /* adc_oneshot_read_isr; fine while nothing else uses the ADC */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lcd.h"
+#include "millitesla.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "spin.h"
 
 #define PIN_A0 GPIO_NUM_1
@@ -38,6 +50,9 @@
 /* Connect these to 3.3 V to use them; never 5 V. */
 #define PIN_ZERO GPIO_NUM_39
 #define PIN_UNZERO GPIO_NUM_40
+/* The LCD's pull-ups must go to 3.3 V, never 5 V. */
+#define PIN_LCD_SDA GPIO_NUM_8
+#define PIN_LCD_SCL GPIO_NUM_9
 
 #define ADC_UNIT ADC_UNIT_1
 #define ADC_ATTEN ADC_ATTEN_DB_12  /* measures up to about 3.1 V */
@@ -49,20 +64,35 @@
 #define UPDATE_HZ (SWITCH_HZ / SPIN_PHASES)
 #define TIMER_HZ 1000000 /* the timer counts microseconds */
 
-#define ZERO_AVERAGE_MS 1000 /* how long to average for when zeroing */
+#define ZERO_AVERAGE_MS 1000 /* how long to average for when zeroing or calibrating */
 #define ZERO_POLL_MS 10      /* how often to check the two pins */
+
+#define LCD_UPDATE_MS 250 /* also how long each reading on the LCD is averaged for */
+#define LCD_RETRY_MS 2000 /* how often to look for a missing LCD */
+
+/* Where the calibration is kept in flash. */
+#define NVS_NAMESPACE "magnetometer"
+#define NVS_SCALE_KEY "mv_per_mt"
 
 static adc_oneshot_unit_handle_t s_adc;
 static adc_cali_handle_t s_cali;
 
 /* Shared by the interrupt and the tasks; only touch while holding s_lock. Both get every sample.
- * Zeroing has its own accumulator so that it doesn't take spins away from the readings. */
+ * Zeroing and the LCD have their own accumulators so they don't take spins away from the readings. */
 static spin_t s_spin;
-static spin_t s_zero_spin;
+static spin_t s_zero_spin; /* also for calibrating */
+static spin_t s_lcd_spin;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 
 /* Subtracted from every reading. Set by app_main, read by the task that sends readings. */
 static volatile float s_zero_mv;
+static volatile bool s_zeroed;
+
+/* The calibration: how many millivolts one millitesla gives. 0 if not calibrated yet. */
+static volatile float s_mv_per_mt;
+
+/* The field given to CAL, for app_main to calibrate with. 0 if there is nothing to do. */
+static volatile float s_cal_request_mt;
 
 /* Off, change the address, on again. Called from the interrupt, so it must stay short. */
 static void set_muxes(unsigned address)
@@ -87,6 +117,7 @@ static bool on_timer(gptimer_handle_t timer, const gptimer_alarm_event_data_t *e
     portENTER_CRITICAL_ISR(&s_lock);
     bool updated = spin_add(&s_spin, (uint32_t)vsns, (uint32_t)aref);
     spin_add(&s_zero_spin, (uint32_t)vsns, (uint32_t)aref);
+    spin_add(&s_lcd_spin, (uint32_t)vsns, (uint32_t)aref);
     unsigned phase = s_spin.phase;
     unsigned address = spin_address(&s_spin);
     portEXIT_CRITICAL_ISR(&s_lock);
@@ -161,6 +192,7 @@ static void zero(void)
     vTaskDelay(pdMS_TO_TICKS(ZERO_AVERAGE_MS));
     if (take_average(&s_zero_spin, &vsns_mv, &aref_mv)) {
         s_zero_mv = field_mv(vsns_mv, aref_mv);
+        s_zeroed = true;
         dtl_log("zeroed: subtracting %.3f mV from now on", (double)s_zero_mv);
     } else {
         dtl_log("not zeroed: no measurements");
@@ -171,7 +203,121 @@ static void zero(void)
 static void unzero(void)
 {
     s_zero_mv = 0;
+    s_zeroed = false;
     dtl_log("zero removed");
+}
+
+static void load_calibration(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase()); /* unreadable, so there is nothing to lose */
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+
+    nvs_handle_t nvs;
+    float scale;
+    size_t size = sizeof(scale);
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return; /* nothing has been saved yet */
+    }
+    if (nvs_get_blob(nvs, NVS_SCALE_KEY, &scale, &size) == ESP_OK && size == sizeof(scale) &&
+        mt_scale_ok(scale)) {
+        s_mv_per_mt = scale;
+    }
+    nvs_close(nvs);
+}
+
+static esp_err_t save_calibration(float scale)
+{
+    nvs_handle_t nvs;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = nvs_set_blob(nvs, NVS_SCALE_KEY, &scale, sizeof(scale));
+    if (err == ESP_OK) {
+        err = nvs_commit(nvs);
+    }
+    nvs_close(nvs);
+    return err;
+}
+
+/* Work out the scale from the present field, which is known to be field_mt. Takes ZERO_AVERAGE_MS. */
+static void calibrate(float field_mt)
+{
+    float vsns_mv, aref_mv, scale;
+    take_average(&s_zero_spin, &vsns_mv, &aref_mv); /* throw away everything before now */
+    vTaskDelay(pdMS_TO_TICKS(ZERO_AVERAGE_MS));
+    if (!take_average(&s_zero_spin, &vsns_mv, &aref_mv)) {
+        dtl_log("not calibrated: no measurements");
+        return;
+    }
+    if (!aref_ok(aref_mv)) {
+        dtl_log("not calibrated: AREF on IO5 is %.0f mV", (double)aref_mv);
+        return;
+    }
+    float signal_mv = field_mv(vsns_mv, aref_mv) - s_zero_mv;
+    if (!mt_calibrate(signal_mv, field_mt, &scale)) {
+        dtl_log("not calibrated: only %.3f mV from zero, need %.0f", (double)signal_mv,
+                (double)MT_MIN_SIGNAL_MV);
+        return;
+    }
+    s_mv_per_mt = scale;
+    esp_err_t err = save_calibration(scale);
+    dtl_log("calibrated: %.5g mV per mT, %s", (double)scale,
+            err == ESP_OK ? "saved" : "but NOT saved, so lost at power off");
+}
+
+/* Commands beyond the embed-dtl ones. Calibrating takes too long to do here, so app_main does it
+ * and logs the result. */
+static int on_command(const char *name, const char *arg, char *reply)
+{
+    if (strcmp(name, "CAL") != 0) {
+        return 0;
+    }
+    float field_mt;
+    if (arg == NULL || !mt_parse(arg, &field_mt)) {
+        return snprintf(reply, DTL_LINE_MAX, "ERR usage: CAL <mT>, not 0\n");
+    }
+    if (!s_zeroed) {
+        return snprintf(reply, DTL_LINE_MAX, "ERR zero first, with no magnet near\n");
+    }
+    s_cal_request_mt = field_mt;
+    return snprintf(reply, DTL_LINE_MAX, "OK CAL %.3f\n", (double)field_mt);
+}
+
+/* Shows the field on the LCD. Lowest priority, so it can't hold up the readings. */
+static void lcd_task(void *arg)
+{
+    char top[LCD_COLUMNS + 1] = "no reading";
+    bool was_connected = true;
+    while (1) {
+        const char *bottom = "";
+        float vsns_mv, aref_mv;
+        if (take_average(&s_lcd_spin, &vsns_mv, &aref_mv)) {
+            float millivolts = field_mv(vsns_mv, aref_mv) - s_zero_mv;
+            float scale = s_mv_per_mt;
+            if (scale != 0) {
+                mt_format(top, sizeof(top), millivolts / scale, "mT");
+            } else {
+                mt_format(top, sizeof(top), millivolts, "mV");
+                bottom = "not calibrated";
+            }
+            if (!aref_ok(aref_mv)) {
+                bottom = "AREF fault";
+            }
+        } else {
+            strcpy(top, "no reading");
+        }
+        bool connected = lcd_show(top, bottom);
+        if (connected != was_connected) {
+            dtl_log(connected ? "LCD found" : "no LCD on IO8 and IO9; still looking");
+            was_connected = connected;
+        }
+        vTaskDelay(pdMS_TO_TICKS(connected ? LCD_UPDATE_MS : LCD_RETRY_MS));
+    }
 }
 
 static void start_pins(void)
@@ -232,13 +378,18 @@ static void start_timer(void)
 
 void app_main(void)
 {
+    load_calibration();
     start_pins();
     start_adc();
     start_timer();
 
     /* There is nothing new to report faster than UPDATE_HZ, so that is also the highest rate. */
-    dtl_device_config_t dtl = {.sample = read_field, .rate_hz = UPDATE_HZ, .max_rate_hz = UPDATE_HZ};
+    dtl_device_config_t dtl = {.sample = read_field, .rate_hz = UPDATE_HZ, .max_rate_hz = UPDATE_HZ,
+                               .command = on_command};
     ESP_ERROR_CHECK(dtl_device_start(&dtl));
+
+    ESP_ERROR_CHECK(lcd_init(PIN_LCD_SDA, PIN_LCD_SCL));
+    ESP_ERROR_CHECK(xTaskCreate(lcd_task, "lcd", 4096, NULL, 1, NULL) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
 
     /* Measuring and sending now run in the interrupt and dtl_device's tasks. */
     button_t zero_button = {0}, unzero_button = {0};
@@ -248,6 +399,11 @@ void app_main(void)
         }
         if (button_check(&unzero_button, gpio_get_level(PIN_UNZERO))) {
             unzero();
+        }
+        float field_mt = s_cal_request_mt;
+        if (field_mt != 0) {
+            calibrate(field_mt);
+            s_cal_request_mt = 0;
         }
         vTaskDelay(pdMS_TO_TICKS(ZERO_POLL_MS));
     }

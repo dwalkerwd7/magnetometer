@@ -23,6 +23,7 @@ static const char *TAG = "dtl_device";
 
 static float (*s_sample)(void);
 static uint32_t s_max_rate_hz;
+static dtl_command_t s_command;
 static gptimer_handle_t s_timer;
 static TaskHandle_t s_stream_task;
 
@@ -67,6 +68,7 @@ static void command_task(void *arg)
         .min_rate_hz = 1,
         .max_rate_hz = s_max_rate_hz,
         .set_rate = set_rate,
+        .command = s_command,
     };
     char c, reply[DTL_LINE_MAX];
     while (1) {
@@ -104,6 +106,7 @@ esp_err_t dtl_device_start(const dtl_device_config_t *config)
     ESP_RETURN_ON_FALSE(config->rate_hz >= 1 && config->rate_hz <= s_max_rate_hz, ESP_ERR_INVALID_ARG, TAG,
                         "rate must be 1..%u Hz", (unsigned)s_max_rate_hz);
     s_sample = config->sample;
+    s_command = config->command;
 
     /* The boot console has already set this UART's pins, baud rate and 8N1 format. */
     ESP_RETURN_ON_ERROR(uart_driver_install(UART_PORT, 1024, 4096, 0, NULL, 0), TAG, "UART driver");
