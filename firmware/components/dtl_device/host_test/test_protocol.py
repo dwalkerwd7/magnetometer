@@ -75,6 +75,13 @@ def test_unknown_and_too_long_commands(ser):
     assert request(ser, "BAUD?").int_arg() == 921600  # still working afterwards
 
 
+def test_firmware_can_add_a_command(ser):
+    assert list(request(ser, "ECHO", "-12.5").args) == ["-12.5"]
+    for args in [(), (1, 2)]:
+        with pytest.raises(ProtocolError, match="usage: ECHO"):
+            request(ser, "ECHO", *args)
+
+
 def test_log_messages_stay_on_one_line(ser):
     ser.write(b"RATE 500\n")
     logs = []

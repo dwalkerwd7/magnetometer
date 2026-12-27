@@ -12,10 +12,16 @@
 #define DTL_LINE_MAX 64   /* longest command line accepted, and the size reply buffers need */
 #define DTL_LOG_MAX 128   /* longest log line, including "# " and the newline */
 
+/* Handles commands this file doesn't know. `arg` is NULL unless there was exactly one argument.
+ * Writes a reply line, "OK ..." or "ERR ..." with its "\n", to `reply` (DTL_LINE_MAX bytes) and
+ * returns its length, or returns 0 if it doesn't know the command either. Must return quickly. */
+typedef int (*dtl_command_t)(const char *name, const char *arg, char *reply);
+
 typedef struct {
     uint32_t baud;                    /* what BAUD? reports */
     uint32_t min_rate_hz, max_rate_hz; /* RATE requests are clamped to this range */
     void (*set_rate)(uint32_t hz);    /* called to apply a new sample rate */
+    dtl_command_t command;            /* the firmware's own commands, or NULL */
 
     /* Internal: the command line received so far. Leave zeroed. */
     char line[DTL_LINE_MAX];
